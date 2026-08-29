@@ -20,12 +20,18 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    # Changing the base emits `edited`. Title and body edits do too, so the
+    # job-level guard below drops those: they must not run, cancel, or report
+    # the required `test` check.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # Title/body edits get a run-id suffix so they never share this group with
+  # an in-progress valid pull-request run.
+  group: ci-${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'edited' && github.event.changes.base == null && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -35,6 +41,11 @@ jobs:
   # Planning and every selected Linux surface share one runner, so the core
   # workflow consumes one automatic job without dropping affected coverage.
   test:
+    # A skipped job named `test` still reports the required check as skipped,
+    # which GitHub treats as success. Title/body edits therefore use another
+    # display name and do not start the job.
+    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
+    name: ${{ github.event.action == 'edited' && github.event.changes.base == null && 'ignored-pr-edit' || 'test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -59,7 +70,7 @@ jobs:
           fi
 
       - name: Test CI planner
-        run: node --test --test-concurrency=1 scripts/ci-test-plan.test.mjs scripts/verify-windows-harness.test.mjs
+        run: node --test --test-concurrency=1 scripts/ci-test-plan.test.mjs scripts/verify-windows-harness.test.mjs scripts/ci-pull-request-trigger.test.mjs
 
       # Pure Node like the planner test, and the labelling workflow imports this
       # module directly, so a tier or exclusion change is caught here rather
